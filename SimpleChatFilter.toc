@@ -1,4 +1,4 @@
-## Interface: 120105, 16001
+## Interface: 120107, 16001
 ## Title: SimpleChatFilter
 ## Title-zhCN: SimpleChatFilter
 ## Title-zhTW: SimpleChatFilter
