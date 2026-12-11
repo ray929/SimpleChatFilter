@@ -12,7 +12,6 @@ local DEFAULTS_SETTINGS = {
     showRealm = false,
     showMinimap = true,
     minimapAngle = 200,
-    minLen = 2,
     locale = "auto",
 }
 
@@ -149,10 +148,10 @@ local function SetupDB()
     FillDefaults(db.cleanup, DEFAULTS_CLEANUP)
 
     -- Clamp values a hand-edited file could have pushed out of range.
-    db.settings.minLen = ns.Clamp(math.floor(tonumber(db.settings.minLen) or 2), 2, 6)
     db.settings.minimapAngle = ns.Clamp(tonumber(db.settings.minimapAngle) or 200, -180, 360)
-    -- Removed feature: do not leave its old key behind in the saved file.
+    -- Removed features: do not leave their old keys behind in the saved file.
     db.settings.pauseInInstance = nil
+    db.settings.minLen = nil
     db.cleanup.timeoutHours = ns.Clamp(math.floor(tonumber(db.cleanup.timeoutHours) or 720), 1, 8760)
     db.cleanup.maxEntries = ns.Clamp(math.floor(tonumber(db.cleanup.maxEntries) or 2000), 100, 5000)
 

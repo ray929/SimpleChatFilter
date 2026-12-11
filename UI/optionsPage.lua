@@ -168,22 +168,7 @@ function ns.CreateOptionPage(parent)
     page.antiSpamNote = W.Dim(page, ns.L("OPT_ANTISPAM_NOTE"))
     page.antiSpamNote:SetPoint("TOPLEFT", page, "TOPLEFT", LABEL_X + 28, y + 6)
 
-    y = y - 30
-
-    page.headingKeyword = W.Heading(page, ns.L("OPT_HEAD_KEYWORD"))
-    page.headingKeyword:SetPoint("TOPLEFT", page, "TOPLEFT", 10, y)
-    y = y - 28
-
-    page.minLenLabel = W.Text(page, ns.L("OPT_MINLEN"), "GameFontHighlight")
-    page.minLenLabel:SetPoint("TOPLEFT", page, "TOPLEFT", LABEL_X, y)
-
-    page.minLenEdit = W.EditBox(page, 50, 22)
-    page.minLenEdit:SetNumeric(true)
-    page.minLenEdit:SetPoint("TOPLEFT", page, "TOPLEFT", CONTROL_X, y + 4)
-
-    page.minLenUnit = W.Dim(page, ns.L("OPT_MINLEN_UNIT"))
-    page.minLenUnit:SetPoint("LEFT", page.minLenEdit, "RIGHT", 6, 0)
-    y = y - 32
+    y = y - 34
 
     page.headingLang = W.Heading(page, ns.L("OPT_HEAD_LANG"))
     page.headingLang:SetPoint("TOPLEFT", page, "TOPLEFT", 10, y)
@@ -209,24 +194,6 @@ function ns.CreateOptionPage(parent)
     page.note:SetJustifyH("LEFT")
     page.note:SetText(ns.L("OPT_SECRET_NOTE"))
 
-    local function CommitMinLen()
-        local value = tonumber(page.minLenEdit:GetText())
-        if not value then
-            page.minLenEdit:SetText(tostring(ns.db.settings.minLen))
-            return
-        end
-        ns.db.settings.minLen = ns.Clamp(math.floor(value + 0.5), 2, 6)
-        page.minLenEdit:SetText(tostring(ns.db.settings.minLen))
-        ns.RefreshKeywordIndex()
-        page:Refresh()
-    end
-
-    page.minLenEdit:SetScript("OnEnterPressed", function(self)
-        CommitMinLen()
-        self:ClearFocus()
-    end)
-    page.minLenEdit:SetScript("OnEditFocusLost", CommitMinLen)
-
     function page:Refresh()
         self.enabled:Sync()
         self.logOnly:Sync()
@@ -246,7 +213,6 @@ function ns.CreateOptionPage(parent)
         local active = ns.activeKeywords and #ns.activeKeywords or 0
         self.summary:SetText(ns.L("OVERVIEW_COUNT", tostring(active), tostring(ns.GetLogCount())))
 
-        self.minLenEdit:SetText(tostring(settings.minLen))
         self.version:SetText(ns.L("OPT_VERSION", ns.VERSION or ns.L("VERSION_LOCAL")))
         self.localePicker:SetValue(settings.locale)
     end

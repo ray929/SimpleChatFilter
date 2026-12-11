@@ -319,26 +319,9 @@ end
 -- Keywords
 ----------------------------------------------------------------------------------------------------------------
 
-function ns.KeywordTooShort(kw)
-    local db = ns.db
-    local minLen = (db and db.settings and db.settings.minLen) or 2
-    local parts = kw.parts
-    if not parts or #parts == 0 then
-        return true
-    end
-
-    -- Each AND part has to clear the same bar as a single keyword; otherwise a
-    -- keyword like "a 出" would sneak a one-character part past the guard.
-    for i = 1, #parts do
-        if ns.CharCount(parts[i]) < minLen then
-            return true
-        end
-    end
-
-    return false
-end
-
---- Rebuild the matching index. Only enabled keywords long enough to be useful.
+--- Rebuild the matching index. Every enabled keyword with a non-empty normalised
+-- form takes part; there is no minimum length, so a one-character keyword is
+-- honoured exactly like a long one.
 function ns.RefreshKeywordIndex()
     local db = ns.db
     local list = {}
@@ -346,7 +329,7 @@ function ns.RefreshKeywordIndex()
     local keywords = (db and db.keywords) or {}
     for i = 1, #keywords do
         local kw = keywords[i]
-        if kw and kw.enabled and kw.norm and kw.norm ~= "" and not ns.KeywordTooShort(kw) then
+        if kw and kw.enabled and kw.norm and kw.norm ~= "" then
             list[#list + 1] = kw
         end
     end
@@ -470,59 +453,164 @@ end
 ----------------------------------------------------------------------------------------------------------------
 
 local SPAM_WINDOW = 60 -- seconds between two copies to still count as one burst
-local SPAM_MAX_ENTRIES = 400
+local SPAM_PREFIX = 10 -- characters of the normalised text used as the fingerprint
+local SPAM_MAX_ENTRIES = 2000
+local SPAM_PRUNE_EVERY = 128 -- checks between two age sweeps
 local SPAM_REASON = "@spam" -- log marker; the log page translates it
 
+--- First `maxChars` characters of `text`, no ellipsis.
+-- Spam is fingerprinted by the opening of the line, not the whole line: the same
+-- advert is re-sent with the tail re-pasted a different number of times, and a
+-- whole-text key never matches those copies. Walking bytes is cheaper than
+-- CharCount + a second pass, and this runs on every chat line.
+local function Head(text, maxChars)
+    if #text <= maxChars then
+        return text -- ASCII shortcut; for UTF-8, #text <= n implies charCount <= n
+    end
+
+    local counted, i = 0, 1
+    while i <= #text do
+        local byte = text:byte(i)
+        local size = 1
+        if byte >= 240 then
+            size = 4
+        elseif byte >= 224 then
+            size = 3
+        elseif byte >= 192 then
+            size = 2
+        end
+
+        counted = counted + 1
+        if counted > maxChars then
+            return string.sub(text, 1, i - 1)
+        end
+
+        i = i + size
+    end
+
+    return text
+end
+
 ns.spamSeen = {}
+-- Second table: was this key already judged a repeat? Needed because one line is
+-- handed to the filter once per chat window inside the same frame. The first copy
+-- takes the decision (and does the logging); the follow-up copies have to repeat
+-- that verdict instead of being treated as a fresh first copy.
+ns.spamBlocked = {}
 ns.spamCount = 0
+ns.spamChecks = 0
 
 function ns.ResetSpam()
     ns.spamSeen = {}
+    ns.spamBlocked = {}
     ns.spamCount = 0
+    ns.spamChecks = 0
+end
+
+--- Drop stamps that can no longer match. Entries older than the window are dead
+-- weight: a copy that arrives later is a new burst anyway.
+local function PruneSpam(now)
+    local seen = ns.spamSeen
+    local blocked = ns.spamBlocked
+    local kept = 0
+    for key, stamp in pairs(seen) do
+        if now - stamp > SPAM_WINDOW then
+            seen[key] = nil
+            blocked[key] = nil
+        else
+            kept = kept + 1
+        end
+    end
+    ns.spamCount = kept
 end
 
 --- Is this line a repeat of what the same person just said?
--- Keyed by sender + normalised text only: the channel it arrives on is
--- deliberately NOT part of the key (nor compared), so a line shouted into a
--- second channel right after being said in the first one is caught too.
+-- Fingerprint = sender + the first SPAM_PREFIX characters of the normalised text.
+-- The opening of a line is what gives a spam burst away: the same advert comes
+-- back with its tail re-pasted a different number of times, so a whole-text key
+-- never matches. The channel it arrives on is deliberately NOT part of the key
+-- (nor compared), so a line shouted into a second channel right after being said
+-- in the first one is caught too.
 -- @return true when the line should be hidden as spam
 function ns.IsSpam(senderText, norm)
     if type(norm) ~= "string" or norm == "" then
         return false
     end
 
-    local key = senderText .. "\1" .. norm
+    local key = senderText .. "\1" .. Head(norm, SPAM_PREFIX)
     local now = GetTime()
     local last = ns.spamSeen[key]
 
+    -- Same value means the very same line was handed to the filter again inside
+    -- one frame (every chat window that listens to the event delivers a copy).
+    -- Repeat the first copy's verdict: a first occurrence stays visible, but a
+    -- line already identified as a repeat must be hidden in every window, not
+    -- shown by the second delivery.
+    if last and now == last then
+        return ns.spamBlocked[key] == true
+    end
+
+    ns.spamChecks = ns.spamChecks + 1
+    if ns.spamChecks >= SPAM_PRUNE_EVERY then
+        ns.spamChecks = 0
+        PruneSpam(now)
+    end
+
     if last then
         local elapsed = now - last
-
-        -- elapsed == 0 means the very same line was handed to the filter again
-        -- inside one frame (every chat frame that listens to the event delivers a
-        -- copy), which is not a repeat the player typed. Calling GetTime() twice
-        -- within a frame returns the same value, so this tells the two apart.
         if elapsed > 0 and elapsed <= SPAM_WINDOW then
             ns.spamSeen[key] = now
+            ns.spamBlocked[key] = true
             return true
-        end
-    else
-        ns.spamCount = ns.spamCount + 1
-        if ns.spamCount > SPAM_MAX_ENTRIES then
-            ns.ResetSpam()
-            ns.spamCount = 1
         end
     end
 
-    -- The stamp is stored as a bare number, not a { t = now } table: one fewer
-    -- allocation per entry, and this table is the only thing here that grows.
-    ns.spamSeen[key] = now
+    -- A first copy, or the same text again after the window: remember it as the
+    -- start of a new burst.
+    if not last then
+        if ns.spamCount >= SPAM_MAX_ENTRIES then
+            PruneSpam(now)
+            -- Still full of live entries: clearing is the only bounded option.
+            if ns.spamCount >= SPAM_MAX_ENTRIES then
+                ns.ResetSpam()
+            end
+        end
+        ns.spamCount = ns.spamCount + 1
+    end
 
+    ns.spamSeen[key] = now
+    ns.spamBlocked[key] = nil
+    return false
+end
+
+----------------------------------------------------------------------------------------------------------------
+-- Per-frame duplicate guard
+----------------------------------------------------------------------------------------------------------------
+
+-- [chatFrame] = { t = <GetTime of that frame>, [payloadKey] = true }. One table
+-- per frame, replaced whenever the frame time moves on, so the memory stays at
+-- "one frame's worth" of payload keys.
+ns.frameSeen = {}
+
+--- Has this frame already been handed this payload inside the current frame?
+local function FrameDuplicate(frame, key)
+    local now = GetTime()
+    local slot = ns.frameSeen[frame]
+    if not slot or slot.t ~= now then
+        slot = { t = now }
+        ns.frameSeen[frame] = slot
+    end
+
+    if slot[key] then
+        return true
+    end
+
+    slot[key] = true
     return false
 end
 
 --- Decide whether this line must be thrown away, and store it first when it is.
-local function Process(event, msg, sender, channelString, zoneChannelID)
+local function Process(event, msg, sender, channelString, zoneChannelID, frame)
     local db = ns.db
     if not db then
         return false
@@ -599,6 +687,15 @@ local function Process(event, msg, sender, channelString, zoneChannelID)
     local senderText = "?"
     if ns.IsReadable(sender) and type(sender) == "string" and sender ~= "" then
         senderText = sender
+    end
+
+    -- One frame must not draw the same payload twice inside one frame. A second
+    -- delivery with the same sender and text in the same GetTime tick is either a
+    -- duplicate relay or a second identical line; the frame only needs one copy,
+    -- and the first one has already been judged above.
+    if not settings.logOnly and frame
+        and FrameDuplicate(frame, event .. "\1" .. senderText .. "\1" .. msg) then
+        return true
     end
 
     -- Normalise once: the anti-spam check and the keyword match both need it, so the
@@ -707,7 +804,7 @@ local function Handler(self, event, msg, sender, language, channelString, _playe
             tostring(_specialFlags), tostring(zoneChannelID), tostring(ns.Truncate(msg, 24))))
     end
 
-    local ok, block = pcall(Process, event, msg, sender, channelString, zoneChannelID)
+    local ok, block = pcall(Process, event, msg, sender, channelString, zoneChannelID, self)
     if not ok then
         return false
     end

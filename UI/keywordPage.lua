@@ -99,10 +99,7 @@ local function RefreshList()
         row.entry = entry
         W.FitText(row.text, entry.text, 190)
 
-        if ns.KeywordTooShort(entry) then
-            row.norm:SetText(ns.L("KEYWORDS_TOO_SHORT"))
-            row.norm:SetTextColor(1, 0.3, 0.3, 1)
-        elseif entry.norm ~= (entry.text or ""):lower() then
+        if entry.norm ~= (entry.text or ""):lower() then
             W.FitText(row.norm, ns.L("KEYWORDS_MATCHED", page:MatchLabel(entry)), 140)
             row.norm:SetTextColor(0.55, 0.55, 0.55, 1)
         else
@@ -204,11 +201,6 @@ function ns.CreateKeywordPage(parent)
         page.edit:SetText("")
         page.edit:SetFocus()
         page:Refresh()
-
-        local entry = ns.db.keywords[#ns.db.keywords]
-        if entry and ns.KeywordTooShort(entry) then
-            ns.Print(ns.L("ERR_TOO_SHORT", tostring(ns.db.settings.minLen)))
-        end
     end
 
     page.addButton:SetScript("OnClick", AddCurrent)
@@ -217,7 +209,15 @@ function ns.CreateKeywordPage(parent)
         self:SetFocus()
     end)
 
-    y = y - 24 - 12
+    y = y - 24 - 6
+
+    page.shortWarn = W.Dim(page, nil)
+    page.shortWarn:SetPoint("TOPLEFT", page, "TOPLEFT", 12, y)
+    page.shortWarn:SetWidth(560)
+    page.shortWarn:SetJustifyH("LEFT")
+    page.shortWarn:SetText(ns.L("KEYWORDS_SHORT_WARN"))
+    page.shortWarn:SetTextColor(1, 0.55, 0.25, 1)
+    y = y - math.max(page.shortWarn:GetStringHeight() or 0, 14) - 8
 
     scroll = CreateFrame("ScrollFrame", nil, page)
     scroll:SetPoint("TOPLEFT", page, "TOPLEFT", 12, y)
