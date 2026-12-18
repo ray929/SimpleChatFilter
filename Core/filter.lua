@@ -710,7 +710,9 @@ local function Process(event, msg, sender, channelString, zoneChannelID, frame)
     -- in each of two channels.
     local spam = false
     if settings.antiSpam then
-        spam = ns.IsSpam(senderText, norm)
+        -- Strip {rt1}-style markers before fingerprinting: the same advert comes
+        -- back with a different marker and would otherwise get a fresh key.
+        spam = ns.IsSpam(senderText, ns.NormalizeSpam(msg))
     end
 
     local matched = nil
@@ -767,12 +769,19 @@ local function Process(event, msg, sender, channelString, zoneChannelID, frame)
         ns.dedupeCount = 1
     end
 
+    -- The saved copy drops {rt1}-style markers too, so the log shows the advert
+    -- text the fingerprint was built from rather than the per-copy stamp.
+    local storedMsg = msg
+    if spam then
+        storedMsg = ns.StripSpamTokens(msg)
+    end
+
     ns.AddLogEntry({
         t = ns.Now(),
         ch = info.key,
         channel = channel,
         from = senderText,
-        msg = ns.StoreMessage(msg),
+        msg = ns.StoreMessage(storedMsg),
         kw = matched and matched.text or SPAM_REASON,
     })
 

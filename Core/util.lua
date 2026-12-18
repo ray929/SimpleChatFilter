@@ -56,6 +56,28 @@ function ns.Normalize(text)
     return s
 end
 
+-- Markers such as {rt1} are re-stamped on every copy of an advert. Strip the
+-- whole token BEFORE the symbol sweep: Normalize() alone only removes the braces
+-- and leaves plain "rt1" behind, which still gives every copy a different opening.
+local SPAM_TOKEN = "{[a-z0-9]+}"
+
+--- Remove {rt1}-style markers from a chat line (case preserved).
+function ns.StripSpamTokens(text)
+    if type(text) ~= "string" or text == "" then
+        return ""
+    end
+    return (gsub(text, SPAM_TOKEN, ""))
+end
+
+--- Normalise for the anti-spam fingerprint, with marker tokens stripped first.
+-- Lower-cased before the strip so {RT1} is treated like {rt1}.
+function ns.NormalizeSpam(text)
+    if type(text) ~= "string" or text == "" then
+        return ""
+    end
+    return ns.Normalize(ns.StripSpamTokens(text:lower()))
+end
+
 --- Split a keyword into its AND parts. A keyword typed with spaces means "all of
 -- these words must be somewhere in the line", in any order; a keyword typed as
 -- one run means "this string", and the normaliser already glues "a b" together.
