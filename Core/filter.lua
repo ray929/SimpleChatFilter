@@ -184,8 +184,11 @@ end
 --- Rebuild the set of hidden (addon-owned) channels from GetChannelList() and prune
 -- them from the remembered tables. GetChannelList() returns (id, name, disabled);
 -- a disabled entry is a channel an addon created and keeps hidden: it never prints
--- in the chat frame, so it is not a player channel and must not be listed or
--- filtered.
+-- in the chat frame, so it is not a player channel and must not be listed.
+-- Only the raw name from the list is keyed: expanding it through GetChannelName()
+-- can return the full name of a DIFFERENT active channel sharing the same bare
+-- name (e.g. a stale disabled "交易" vs the live trade channel), which would hide
+-- a real channel from filtering.
 function ns.RefreshHiddenChannels()
     local now = GetTime and GetTime() or nil
     ns.hiddenScannedAt = now
@@ -207,18 +210,6 @@ function ns.RefreshHiddenChannels()
             local key = ns.ChannelKey(name)
             if type(key) == "string" and key ~= "" then
                 hiddenKeys[key] = true
-            end
-
-            -- The bare name may differ from the full name (and from the name the
-            -- message payload carries), so record both.
-            if _G.GetChannelName then
-                local ok, _, full = pcall(_G.GetChannelName, name)
-                if ok and type(full) == "string" and full ~= "" then
-                    local fullKey = ns.ChannelKey(full)
-                    if type(fullKey) == "string" and fullKey ~= "" then
-                        hiddenKeys[fullKey] = true
-                    end
-                end
             end
         end
     end
@@ -857,13 +848,6 @@ local function Process(event, msg, sender, channelString, zoneChannelID, frame)
     if info.key == "CHANNEL" then
         local name = ns.SplitChannelString(channelString)
         if name then
-            -- Addon-owned hidden channels never print in the chat frame; skip them
-            -- entirely so they are neither remembered on the page nor filtered.
-            if ns.IsHiddenChannel(name) then
-                ns.ForgetChannel(name)
-                return false
-            end
-
             local folded = ns.ZoneChannelType(name)
             local zoneID = tonumber(zoneChannelID) or 0
             local kind = db.zoneChannelIDs and db.zoneChannelIDs[zoneID]
@@ -888,8 +872,15 @@ local function Process(event, msg, sender, channelString, zoneChannelID, frame)
                 channel = ns.ChannelKey(name)
 
                 -- Remembered even when the channel is unticked, so the page keeps
-                -- listing it with its tick state after a relog.
-                ns.RememberChannel(name)
+                -- listing it with its tick state after a relog. Addon-owned hidden
+                -- channels are never listed; they still go through the normal
+                -- filters below, because misclassifying a live channel as hidden
+                -- must never let its lines bypass the filter.
+                if ns.IsHiddenChannel(name) then
+                    ns.ForgetChannel(name)
+                else
+                    ns.RememberChannel(name)
+                end
                 if not ns.IsCustomChannelAllowed(name) then
                     return false
                 end
