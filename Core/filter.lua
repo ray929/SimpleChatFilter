@@ -584,6 +584,91 @@ function ns.IsSpam(senderText, norm)
 end
 
 ----------------------------------------------------------------------------------------------------------------
+-- Rapid follow-up guard: every line from the same person right after one that passed
+----------------------------------------------------------------------------------------------------------------
+
+local BURST_WINDOW = 10 -- seconds after a line that was let through
+local BURST_MAX_ENTRIES = 2000
+local BURST_PRUNE_EVERY = 128 -- checks between two age sweeps
+
+-- [senderText] = GetTime() of the last line from this sender that was let through.
+-- Fixed window: blocked lines do not move the anchor, so once BURST_WINDOW seconds
+-- have passed since the allowed line, the next line is let through again and starts
+-- a fresh window. Only kept in memory, never saved.
+ns.burstSeen = {}
+ns.burstCount = 0
+ns.burstChecks = 0
+
+function ns.ResetBurst()
+    ns.burstSeen = {}
+    ns.burstCount = 0
+    ns.burstChecks = 0
+end
+
+--- Drop anchors that are already past the window: a line arriving later would be
+-- let through and overwrite the entry anyway.
+local function PruneBurst(now)
+    local seen = ns.burstSeen
+    local kept = 0
+    for sender, stamp in pairs(seen) do
+        if now - stamp > BURST_WINDOW then
+            seen[sender] = nil
+        else
+            kept = kept + 1
+        end
+    end
+    ns.burstCount = kept
+end
+
+--- Is this line a follow-up from someone who just had a line let through?
+-- Content is deliberately ignored: whatever the same person says inside the fixed
+-- window after their allowed line is hidden. The channel is not part of the key;
+-- the caller has already applied the per-channel switches, so the scope stays
+-- "ticked channels only".
+-- @return true when the line should be hidden as a rapid follow-up
+function ns.IsBurst(senderText)
+    if type(senderText) ~= "string" or senderText == "" or senderText == "?" then
+        return false
+    end
+
+    local now = GetTime()
+    local anchor = ns.burstSeen[senderText]
+
+    if anchor then
+        local elapsed = now - anchor
+        if elapsed == 0 then
+            -- The same line is handed to the filter once per chat window inside one
+            -- frame. The first copy already set the anchor; a later copy of it is not
+            -- a follow-up line and must not be hidden.
+            return false
+        end
+        if elapsed > 0 and elapsed < BURST_WINDOW then
+            return true
+        end
+    end
+
+    ns.burstChecks = ns.burstChecks + 1
+    if ns.burstChecks >= BURST_PRUNE_EVERY then
+        ns.burstChecks = 0
+        PruneBurst(now)
+    end
+
+    if not anchor then
+        if ns.burstCount >= BURST_MAX_ENTRIES then
+            PruneBurst(now)
+            -- Still full of live entries: clearing is the only bounded option.
+            if ns.burstCount >= BURST_MAX_ENTRIES then
+                ns.ResetBurst()
+            end
+        end
+        ns.burstCount = ns.burstCount + 1
+    end
+
+    ns.burstSeen[senderText] = now
+    return false
+end
+
+----------------------------------------------------------------------------------------------------------------
 -- Per-frame duplicate guard
 ----------------------------------------------------------------------------------------------------------------
 
@@ -744,6 +829,15 @@ local function Process(event, msg, sender, channelString, zoneChannelID, frame)
                 end
             end
         end
+    end
+
+    if not matched and not spam and settings.antiBurst then
+        -- Follow-up guard: once a line from this sender was actually let through,
+        -- anything else they send inside the next BURST_WINDOW seconds is hidden no
+        -- matter what it says. Only consulted when nothing else already blocks the
+        -- line, so a line hidden by a keyword or the repeat rule never starts the
+        -- window — the window is counted from the line that was let through.
+        spam = ns.IsBurst(senderText)
     end
 
     if not matched and not spam then

@@ -170,6 +170,20 @@ function ns.CreateOptionPage(parent)
 
     y = y - 34
 
+    -- Separate switch from the repeat guard: content-blind, fixed 10 s window
+    -- counted from the line that was let through. Turning it off drops the anchors.
+    page.antiBurst = AddBox("antiBurst", "OPT_ANTIBURST", function(value)
+        ns.db.settings.antiBurst = value
+        if not value and ns.ResetBurst then
+            ns.ResetBurst()
+        end
+    end)
+
+    page.antiBurstNote = W.Dim(page, ns.L("OPT_ANTIBURST_NOTE"))
+    page.antiBurstNote:SetPoint("TOPLEFT", page, "TOPLEFT", LABEL_X + 28, y + 6)
+
+    y = y - 34
+
     page.headingLang = W.Heading(page, ns.L("OPT_HEAD_LANG"))
     page.headingLang:SetPoint("TOPLEFT", page, "TOPLEFT", 10, y)
     y = y - 28
@@ -198,6 +212,7 @@ function ns.CreateOptionPage(parent)
         self.enabled:Sync()
         self.logOnly:Sync()
         self.antiSpam:Sync()
+        self.antiBurst:Sync()
         self.showRealm:Sync()
         self.showMinimap:Sync()
 

@@ -81,6 +81,8 @@ ns.RegisterLocale("zhCN", {
     OPT_LOGONLY     = "仅记录，不屏蔽",
     OPT_ANTISPAM    = "拦截连续刷屏",
     OPT_ANTISPAM_NOTE = "过滤 60 秒内同一个人开头 10 个字相同的发言。",
+    OPT_ANTIBURST   = "拦截短时间连发",
+    OPT_ANTIBURST_NOTE = "同一玩家的消息放行后，10 秒内他再发的所有消息一律过滤，不看内容。",
     OPT_SHOWREALM   = "日志里显示服务器后缀",
     OPT_MINIMAP     = "显示小地图按钮",
     OPT_LOCALE      = "界面语言",

@@ -9,6 +9,7 @@ local DEFAULTS_SETTINGS = {
     enabled = true,
     logOnly = false,
     antiSpam = false, -- opt-in: catch one person repeating the same line within seconds
+    antiBurst = false, -- opt-in: hide every follow-up from one person right after a line that passed
     showRealm = false,
     showMinimap = true,
     minimapAngle = 200,

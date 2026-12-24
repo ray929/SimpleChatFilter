@@ -81,6 +81,8 @@ ns.RegisterLocale("enUS", {
     OPT_LOGONLY     = "Log only, do not hide",
     OPT_ANTISPAM    = "Block repeat spam",
     OPT_ANTISPAM_NOTE = "Hides lines from the same person whose first 10 characters match, within 60 seconds.",
+    OPT_ANTIBURST   = "Block rapid follow-ups",
+    OPT_ANTIBURST_NOTE = "Hides every follow-up from the same person within 10 seconds after one of their lines was let through, whatever it says.",
     OPT_SHOWREALM   = "Show the realm suffix in the log",
     OPT_MINIMAP     = "Show the minimap button",
     OPT_LOCALE      = "Interface language",
