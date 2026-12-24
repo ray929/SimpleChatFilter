@@ -285,6 +285,16 @@ local function SetupDB()
         db.version = 10
     end
 
+    -- v11: Process() also remembered addon-owned hidden channels (GetChannelList's
+    -- disabled entries such as GIFM1427) because only SyncZoneChannels() skipped
+    -- them. seenChannels is only a cache, so clear it once and let it rebuild from
+    -- the next enumeration/message; hidden channels are pruned from both tables on
+    -- every channel-list scan.
+    if (db.version or 0) < 11 then
+        db.seenChannels = {}
+        db.version = 11
+    end
+
     -- Channels: keep whatever the player ticked, and add newly supported events
     -- at their default. An event key that no longer exists is simply ignored by
     -- the filter, so it is harmless to leave behind.

@@ -157,6 +157,105 @@ function ns.RememberChannel(name)
     db.seenChannels[key] = true
 end
 
+local HIDDEN_RESCAN_INTERVAL = 5
+
+ns.hiddenChannels = {}
+ns.hiddenScannedAt = nil
+
+--- Drop a channel from the remembered tables. Used when a hidden (addon-owned)
+-- channel turns out to have been recorded by an earlier build.
+function ns.ForgetChannel(name)
+    local db = ns.db
+    if not db then
+        return
+    end
+    local key = ns.ChannelKey(name)
+    if type(key) ~= "string" or key == "" then
+        return
+    end
+    if type(db.seenChannels) == "table" then
+        db.seenChannels[key] = nil
+    end
+    if type(db.customChannels) == "table" then
+        db.customChannels[key] = nil
+    end
+end
+
+--- Rebuild the set of hidden (addon-owned) channels from GetChannelList() and prune
+-- them from the remembered tables. GetChannelList() returns (id, name, disabled);
+-- a disabled entry is a channel an addon created and keeps hidden: it never prints
+-- in the chat frame, so it is not a player channel and must not be listed or
+-- filtered.
+function ns.RefreshHiddenChannels()
+    local now = GetTime and GetTime() or nil
+    ns.hiddenScannedAt = now
+
+    if type(_G.GetChannelList) ~= "function" then
+        return
+    end
+    local packed = { pcall(_G.GetChannelList) }
+    if not packed[1] then
+        return
+    end
+
+    local hiddenKeys = {}
+    for i = 2, #packed, 3 do
+        local name = packed[i + 1]
+        local disabled = packed[i + 2]
+
+        if (disabled == 1 or disabled == true) and type(name) == "string" and name ~= "" then
+            local key = ns.ChannelKey(name)
+            if type(key) == "string" and key ~= "" then
+                hiddenKeys[key] = true
+            end
+
+            -- The bare name may differ from the full name (and from the name the
+            -- message payload carries), so record both.
+            if _G.GetChannelName then
+                local ok, _, full = pcall(_G.GetChannelName, name)
+                if ok and type(full) == "string" and full ~= "" then
+                    local fullKey = ns.ChannelKey(full)
+                    if type(fullKey) == "string" and fullKey ~= "" then
+                        hiddenKeys[fullKey] = true
+                    end
+                end
+            end
+        end
+    end
+
+    ns.hiddenChannels = hiddenKeys
+
+    local db = ns.db
+    if db then
+        for key in pairs(hiddenKeys) do
+            if type(db.seenChannels) == "table" then
+                db.seenChannels[key] = nil
+            end
+            if type(db.customChannels) == "table" then
+                db.customChannels[key] = nil
+            end
+        end
+    end
+end
+
+--- Is this name one of the addon-owned hidden channels? Rescans the channel list at
+-- most once every HIDDEN_RESCAN_INTERVAL seconds, so channels created after login
+-- are caught without paying for a scan on every channel line.
+function ns.IsHiddenChannel(name)
+    if type(name) ~= "string" or name == "" then
+        return false
+    end
+
+    local now = GetTime and GetTime() or nil
+    if ns.hiddenScannedAt == nil
+        or (now and ns.hiddenScannedAt and now - ns.hiddenScannedAt >= HIDDEN_RESCAN_INTERVAL) then
+        ns.RefreshHiddenChannels()
+    end
+
+    local key = ns.ChannelKey(name)
+    return type(key) == "string" and ns.hiddenChannels[key] == true
+end
+
 --- Ask the client which channels are joined and file the city/zone ones under
 -- their kind, so the page can list 综合 / 交易 / 本地防务 even in a session where no
 -- message has arrived on them yet.
@@ -171,6 +270,8 @@ function ns.SyncZoneChannels()
     if not _G.GetChannelList then
         return
     end
+
+    ns.RefreshHiddenChannels()
 
     local packed = { pcall(_G.GetChannelList) }
     if not packed[1] then
@@ -756,6 +857,13 @@ local function Process(event, msg, sender, channelString, zoneChannelID, frame)
     if info.key == "CHANNEL" then
         local name = ns.SplitChannelString(channelString)
         if name then
+            -- Addon-owned hidden channels never print in the chat frame; skip them
+            -- entirely so they are neither remembered on the page nor filtered.
+            if ns.IsHiddenChannel(name) then
+                ns.ForgetChannel(name)
+                return false
+            end
+
             local folded = ns.ZoneChannelType(name)
             local zoneID = tonumber(zoneChannelID) or 0
             local kind = db.zoneChannelIDs and db.zoneChannelIDs[zoneID]
