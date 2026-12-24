@@ -6,6 +6,13 @@ local LABEL_X = 14
 local CONTROL_X = 190
 local LABEL_WIDTH = CONTROL_X - LABEL_X
 
+-- Window editors sit at a fixed offset from the tick box's own left edge, clear of
+-- the longest label ("Block rapid follow-ups") in every language.
+local WINDOW_EDIT_X = 250
+local WINDOW_EDIT_W = 54
+local WINDOW_MIN = 1
+local WINDOW_MAX = 86400 -- one day, in seconds
+
 local page
 
 local function LanguageOptions()
@@ -129,6 +136,39 @@ function ns.CreateOptionPage(parent)
         return box
     end
 
+    --- Numeric box for one window setting, anchored to its tick box and followed by
+    -- the "seconds" unit. Committing clamps the value and repaints the page so the
+    -- grey note below the switch shows the new number immediately.
+    local function AddWindowEditor(box, settingKey)
+        local edit = W.EditBox(page, WINDOW_EDIT_W, 20)
+        edit:SetNumeric(true)
+        edit:SetPoint("TOPLEFT", box, "TOPLEFT", WINDOW_EDIT_X, 2)
+
+        local unit = W.Dim(page, ns.L("OPT_SECONDS"))
+        unit:SetPoint("LEFT", edit, "RIGHT", 6, 0)
+
+        local function Commit(self)
+            local value = tonumber(self:GetText())
+            if not value then
+                self:SetText(tostring(ns.db.settings[settingKey]))
+                return
+            end
+            ns.db.settings[settingKey] = ns.Clamp(math.floor(value + 0.5), WINDOW_MIN, WINDOW_MAX)
+            self:SetText(tostring(ns.db.settings[settingKey]))
+            page:Refresh()
+        end
+
+        edit:SetScript("OnEnterPressed", function(self)
+            Commit(self)
+            self:ClearFocus()
+        end)
+        edit:SetScript("OnEditFocusLost", function(self)
+            Commit(self)
+        end)
+
+        return edit
+    end
+
     page.enabled = AddBox("enabled", "OPT_ENABLED", function(value)
         ns.db.settings.enabled = value
         page:Refresh()
@@ -160,26 +200,29 @@ function ns.CreateOptionPage(parent)
         if not value and ns.ResetSpam then
             ns.ResetSpam()
         end
+        page:Refresh()
     end)
+    page.antiSpamEdit = AddWindowEditor(page.antiSpam, "spamWindow")
 
-    -- The window is a constant, so it is spelled out here instead of being left to
-    -- the tooltip: "why was that line hidden" is the first question this switch
-    -- raises. Indented to the label column so it reads as part of the same row.
-    page.antiSpamNote = W.Dim(page, ns.L("OPT_ANTISPAM_NOTE"))
+    -- The window is editable right next to the switch; the note below is formatted
+    -- with the saved value on every refresh instead of hard-coding 60.
+    page.antiSpamNote = W.Dim(page, ns.L("OPT_ANTISPAM_NOTE", tostring(ns.db.settings.spamWindow)))
     page.antiSpamNote:SetPoint("TOPLEFT", page, "TOPLEFT", LABEL_X + 28, y + 6)
 
     y = y - 34
 
-    -- Separate switch from the repeat guard: content-blind, fixed 10 s window
-    -- counted from the line that was let through. Turning it off drops the anchors.
+    -- Separate switch from the repeat guard: content-blind, fixed window counted
+    -- from the line that was let through. Turning it off drops the anchors.
     page.antiBurst = AddBox("antiBurst", "OPT_ANTIBURST", function(value)
         ns.db.settings.antiBurst = value
         if not value and ns.ResetBurst then
             ns.ResetBurst()
         end
+        page:Refresh()
     end)
+    page.antiBurstEdit = AddWindowEditor(page.antiBurst, "burstWindow")
 
-    page.antiBurstNote = W.Dim(page, ns.L("OPT_ANTIBURST_NOTE"))
+    page.antiBurstNote = W.Dim(page, ns.L("OPT_ANTIBURST_NOTE", tostring(ns.db.settings.burstWindow)))
     page.antiBurstNote:SetPoint("TOPLEFT", page, "TOPLEFT", LABEL_X + 28, y + 6)
 
     y = y - 34
@@ -217,6 +260,13 @@ function ns.CreateOptionPage(parent)
         self.showMinimap:Sync()
 
         local settings = ns.db.settings
+        self.antiSpamEdit:SetText(tostring(settings.spamWindow))
+        self.antiSpamEdit:SetAlpha(settings.antiSpam and 1 or 0.4)
+        self.antiBurstEdit:SetText(tostring(settings.burstWindow))
+        self.antiBurstEdit:SetAlpha(settings.antiBurst and 1 or 0.4)
+        self.antiSpamNote:SetText(ns.L("OPT_ANTISPAM_NOTE", tostring(settings.spamWindow)))
+        self.antiBurstNote:SetText(ns.L("OPT_ANTIBURST_NOTE", tostring(settings.burstWindow)))
+
         local stateText = settings.enabled and ns.L("STATE_ON") or ns.L("STATE_OFF")
         self.status:SetText(ns.L("OVERVIEW_STATUS", stateText))
         if settings.enabled then

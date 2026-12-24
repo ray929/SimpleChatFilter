@@ -452,11 +452,22 @@ end
 -- Anti-spam: the same person posting the same text again and again
 ----------------------------------------------------------------------------------------------------------------
 
-local SPAM_WINDOW = 60 -- seconds between two copies to still count as one burst
+local SPAM_WINDOW_DEFAULT = 60 -- seconds between two copies to still count as one burst
 local SPAM_PREFIX = 10 -- characters of the normalised text used as the fingerprint
 local SPAM_MAX_ENTRIES = 2000
 local SPAM_PRUNE_EVERY = 128 -- checks between two age sweeps
 local SPAM_REASON = "@spam" -- log marker; the log page translates it
+
+--- Repeat-spam window in seconds, read from the options page setting. Falls back
+-- to the old constant when the saved value is missing or broken.
+local function SpamWindow()
+    local settings = ns.db and ns.db.settings
+    local value = tonumber(settings and settings.spamWindow)
+    if not value or value < 1 then
+        return SPAM_WINDOW_DEFAULT
+    end
+    return value
+end
 
 --- First `maxChars` characters of `text`, no ellipsis.
 -- Spam is fingerprinted by the opening of the line, not the whole line: the same
@@ -509,12 +520,12 @@ end
 
 --- Drop stamps that can no longer match. Entries older than the window are dead
 -- weight: a copy that arrives later is a new burst anyway.
-local function PruneSpam(now)
+local function PruneSpam(now, window)
     local seen = ns.spamSeen
     local blocked = ns.spamBlocked
     local kept = 0
     for key, stamp in pairs(seen) do
-        if now - stamp > SPAM_WINDOW then
+        if now - stamp > window then
             seen[key] = nil
             blocked[key] = nil
         else
@@ -539,6 +550,7 @@ function ns.IsSpam(senderText, norm)
 
     local key = senderText .. "\1" .. Head(norm, SPAM_PREFIX)
     local now = GetTime()
+    local window = SpamWindow()
     local last = ns.spamSeen[key]
 
     -- Same value means the very same line was handed to the filter again inside
@@ -553,12 +565,12 @@ function ns.IsSpam(senderText, norm)
     ns.spamChecks = ns.spamChecks + 1
     if ns.spamChecks >= SPAM_PRUNE_EVERY then
         ns.spamChecks = 0
-        PruneSpam(now)
+        PruneSpam(now, window)
     end
 
     if last then
         local elapsed = now - last
-        if elapsed > 0 and elapsed <= SPAM_WINDOW then
+        if elapsed > 0 and elapsed <= window then
             ns.spamSeen[key] = now
             ns.spamBlocked[key] = true
             return true
@@ -569,7 +581,7 @@ function ns.IsSpam(senderText, norm)
     -- start of a new burst.
     if not last then
         if ns.spamCount >= SPAM_MAX_ENTRIES then
-            PruneSpam(now)
+            PruneSpam(now, window)
             -- Still full of live entries: clearing is the only bounded option.
             if ns.spamCount >= SPAM_MAX_ENTRIES then
                 ns.ResetSpam()
@@ -587,13 +599,24 @@ end
 -- Rapid follow-up guard: every line from the same person right after one that passed
 ----------------------------------------------------------------------------------------------------------------
 
-local BURST_WINDOW = 10 -- seconds after a line that was let through
+local BURST_WINDOW_DEFAULT = 10 -- seconds after a line that was let through
 local BURST_MAX_ENTRIES = 2000
 local BURST_PRUNE_EVERY = 128 -- checks between two age sweeps
 
+--- Rapid follow-up window in seconds, read from the options page setting. Falls
+-- back to the default when the saved value is missing or broken.
+local function BurstWindow()
+    local settings = ns.db and ns.db.settings
+    local value = tonumber(settings and settings.burstWindow)
+    if not value or value < 1 then
+        return BURST_WINDOW_DEFAULT
+    end
+    return value
+end
+
 -- [senderText] = GetTime() of the last line from this sender that was let through.
--- Fixed window: blocked lines do not move the anchor, so once BURST_WINDOW seconds
--- have passed since the allowed line, the next line is let through again and starts
+-- Fixed window: blocked lines do not move the anchor, so once the configured window
+-- has passed since the allowed line, the next line is let through again and starts
 -- a fresh window. Only kept in memory, never saved.
 ns.burstSeen = {}
 ns.burstCount = 0
@@ -607,11 +630,11 @@ end
 
 --- Drop anchors that are already past the window: a line arriving later would be
 -- let through and overwrite the entry anyway.
-local function PruneBurst(now)
+local function PruneBurst(now, window)
     local seen = ns.burstSeen
     local kept = 0
     for sender, stamp in pairs(seen) do
-        if now - stamp > BURST_WINDOW then
+        if now - stamp > window then
             seen[sender] = nil
         else
             kept = kept + 1
@@ -632,6 +655,7 @@ function ns.IsBurst(senderText)
     end
 
     local now = GetTime()
+    local window = BurstWindow()
     local anchor = ns.burstSeen[senderText]
 
     if anchor then
@@ -642,7 +666,7 @@ function ns.IsBurst(senderText)
             -- a follow-up line and must not be hidden.
             return false
         end
-        if elapsed > 0 and elapsed < BURST_WINDOW then
+        if elapsed > 0 and elapsed < window then
             return true
         end
     end
@@ -650,12 +674,12 @@ function ns.IsBurst(senderText)
     ns.burstChecks = ns.burstChecks + 1
     if ns.burstChecks >= BURST_PRUNE_EVERY then
         ns.burstChecks = 0
-        PruneBurst(now)
+        PruneBurst(now, window)
     end
 
     if not anchor then
         if ns.burstCount >= BURST_MAX_ENTRIES then
-            PruneBurst(now)
+            PruneBurst(now, window)
             -- Still full of live entries: clearing is the only bounded option.
             if ns.burstCount >= BURST_MAX_ENTRIES then
                 ns.ResetBurst()
@@ -833,7 +857,7 @@ local function Process(event, msg, sender, channelString, zoneChannelID, frame)
 
     if not matched and not spam and settings.antiBurst then
         -- Follow-up guard: once a line from this sender was actually let through,
-        -- anything else they send inside the next BURST_WINDOW seconds is hidden no
+        -- anything else they send inside the configured window is hidden no
         -- matter what it says. Only consulted when nothing else already blocks the
         -- line, so a line hidden by a keyword or the repeat rule never starts the
         -- window — the window is counted from the line that was let through.

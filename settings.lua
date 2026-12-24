@@ -9,7 +9,9 @@ local DEFAULTS_SETTINGS = {
     enabled = true,
     logOnly = false,
     antiSpam = false, -- opt-in: catch one person repeating the same line within seconds
+    spamWindow = 60, -- seconds: repeat-spam window (options page, clamped 1-86400)
     antiBurst = false, -- opt-in: hide every follow-up from one person right after a line that passed
+    burstWindow = 10, -- seconds: rapid follow-up window (options page, clamped 1-86400)
     showRealm = false,
     showMinimap = true,
     minimapAngle = 200,
@@ -150,6 +152,8 @@ local function SetupDB()
 
     -- Clamp values a hand-edited file could have pushed out of range.
     db.settings.minimapAngle = ns.Clamp(tonumber(db.settings.minimapAngle) or 200, -180, 360)
+    db.settings.spamWindow = ns.Clamp(math.floor(tonumber(db.settings.spamWindow) or 60), 1, 86400)
+    db.settings.burstWindow = ns.Clamp(math.floor(tonumber(db.settings.burstWindow) or 10), 1, 86400)
     -- Removed features: do not leave their old keys behind in the saved file.
     db.settings.pauseInInstance = nil
     db.settings.minLen = nil
